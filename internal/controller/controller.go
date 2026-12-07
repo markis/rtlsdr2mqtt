@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -25,6 +26,14 @@ import (
 var (
 	ErrMeterNotFound = errors.New("meter not found in configuration")
 	ErrReadLine      = errors.New("error reading line from rtlamr output")
+)
+
+// Availability payloads published on the retained status topic. Home
+// Assistant maps the whole meter device to "online" or "offline" based on the
+// last retained value it received.
+const (
+	availabilityOnline  = "online"
+	availabilityOffline = "offline"
 )
 
 // Controller manages the application lifecycle and coordinates all components.
@@ -71,7 +80,7 @@ func New(cfg *config.Config, logger *slog.Logger) (*Controller, error) {
 		TLSCert:     cfg.MQTT.TLS.Cert,
 		TLSKey:      cfg.MQTT.TLS.Keyfile,
 		WillTopic:   discovery.GenerateStatusTopic(cfg.MQTT.BaseTopic),
-		WillPayload: "offline",
+		WillPayload: availabilityOffline,
 		WillQoS:     1,
 		WillRetain:  true,
 	}
@@ -124,8 +133,7 @@ func (c *Controller) Run() error {
 	}
 
 	// Publish initial status (retained so subscribers see current state)
-	statusTopic := discovery.GenerateStatusTopic(c.config.MQTT.BaseTopic)
-	if err := c.mqttClient.Publish(statusTopic, "online", 1, true); err != nil {
+	if err := c.publishAvailability(availabilityOnline); err != nil {
 		c.logger.Warn("Failed to publish online status", "error", err)
 	}
 
@@ -150,9 +158,8 @@ func (c *Controller) Shutdown() {
 	c.cancel()
 
 	// Publish offline status (retained so subscribers see current state)
-	statusTopic := discovery.GenerateStatusTopic(c.config.MQTT.BaseTopic)
 	if c.mqttClient.IsConnected() {
-		if err := c.mqttClient.Publish(statusTopic, "offline", 1, true); err != nil {
+		if err := c.publishAvailability(availabilityOffline); err != nil {
 			c.logger.Debug("Failed to publish offline status", "error", err)
 		}
 	}
@@ -191,7 +198,14 @@ func (c *Controller) setupSignalHandling(ctx context.Context) {
 // setupMQTTHandlers configures MQTT event handlers.
 func (c *Controller) setupMQTTHandlers() {
 	c.mqttClient.SetOnConnectHandler(func() {
-		// Re-publish discovery on reconnect
+		// A reconnect means the broker may have published our retained Last
+		// Will ("offline") while we were unreachable, or never learned that we
+		// are back. Re-assert availability before refreshing discovery, which
+		// is idempotent.
+		if err := c.publishAvailability(availabilityOnline); err != nil {
+			c.logger.Warn("Failed to republish online status", "error", err)
+		}
+
 		c.publishDiscovery()
 	})
 
@@ -246,6 +260,17 @@ func (c *Controller) handleMessage(msg *decoder.Message) {
 
 	if err := c.processReadingFromDecoder(msg); err != nil {
 		c.logger.Error("Failed to process reading", "error", err)
+	}
+
+	// Re-assert availability with each reading. A broker publishes a dead
+	// session's retained Last Will independently of us: when a previous
+	// instance is killed, that "offline" can land *after* this process
+	// connected and published "online", leaving Home Assistant permanently
+	// unavailable until the next reconnect. Re-asserting here heals that race
+	// within one meter transmission instead of waiting for a reconnect that
+	// may never come.
+	if err := c.publishAvailability(availabilityOnline); err != nil {
+		c.logger.Warn("Failed to refresh online status", "error", err)
 	}
 }
 
@@ -447,9 +472,34 @@ func (c *Controller) publishDiscovery() {
 	}
 }
 
+// publishAvailability publishes the retained availability status that Home
+// Assistant keys off of. The message is retained so subscribers that connect
+// later - Home Assistant after a restart in particular - still see the
+// current state.
+func (c *Controller) publishAvailability(status string) error {
+	topic := discovery.GenerateStatusTopic(c.config.MQTT.BaseTopic)
+
+	if err := c.mqttClient.Publish(topic, status, 1, true); err != nil {
+		return fmt.Errorf("failed to publish %q availability to %s: %w", status, topic, err)
+	}
+
+	c.logger.Debug("Published availability status", "topic", topic, "status", status)
+
+	return nil
+}
+
 // handleHAStatus handles Home Assistant status messages.
+// Only Home Assistant's birth message ("online") is actionable: that is when
+// discovery needs refreshing. Its will message ("offline") means the opposite
+// and must not trigger a republish.
 func (c *Controller) handleHAStatus(_ string, payload []byte) {
-	c.logger.Debug("Home Assistant status received", "payload", string(payload))
+	status := strings.TrimSpace(string(payload))
+	c.logger.Debug("Home Assistant status received", "payload", status)
+
+	if !strings.EqualFold(status, availabilityOnline) {
+		return
+	}
+
 	c.publishDiscovery()
 }
 
