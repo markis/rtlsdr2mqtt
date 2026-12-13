@@ -1,15 +1,19 @@
 package controller
 
 import (
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
 
+	"github.com/markis/ha-mqtt/bridge"
+	haconfig "github.com/markis/ha-mqtt/config"
+	"github.com/markis/ha-mqtt/mqtt"
+
 	"rtlsdr2mqtt/internal/config"
 	"rtlsdr2mqtt/internal/decoder"
-	"rtlsdr2mqtt/internal/discovery"
-	"rtlsdr2mqtt/internal/mqtt"
 )
 
 const (
@@ -19,6 +23,10 @@ const (
 	testDiscoveryPrefix = "homeassistant"
 	testHAStatusTopic   = "homeassistant/status"
 	testStatusTopic     = testBaseTopic + "/status"
+	testStateTopic      = testBaseTopic + "/" + testMeterID + "/state"
+	testAttrTopic       = testBaseTopic + "/" + testMeterID + "/attributes"
+	testDiscoveryTopic  = testDiscoveryPrefix + "/device/" + testMeterID + "/config"
+	testProtocol        = "scm+"
 )
 
 // publishedMessage records one Publish call made by the controller.
@@ -29,19 +37,35 @@ type publishedMessage struct {
 	retain  bool
 }
 
-// fakeMQTTClient is an in-memory mqtt.Client that records published messages
-// and exposes the registered handlers so tests can invoke them directly.
+// fakeMQTTClient is an in-memory mqtt.Client that records published messages.
 type fakeMQTTClient struct {
 	mu        sync.Mutex
 	published []publishedMessage
-	onConnect mqtt.ConnectHandler
+	connected bool
 }
 
-func (f *fakeMQTTClient) Connect() error { return nil }
+func newFakeMQTTClient() *fakeMQTTClient {
+	return &fakeMQTTClient{connected: true}
+}
 
-func (f *fakeMQTTClient) Disconnect() {}
+func (f *fakeMQTTClient) Connect() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.connected = true
+	return nil
+}
 
-func (f *fakeMQTTClient) IsConnected() bool { return true }
+func (f *fakeMQTTClient) Disconnect() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.connected = false
+}
+
+func (f *fakeMQTTClient) IsConnected() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.connected
+}
 
 func (f *fakeMQTTClient) Publish(topic string, payload any, qos byte, retain bool) error {
 	f.mu.Lock()
@@ -61,27 +85,9 @@ func (f *fakeMQTTClient) Subscribe(_ string, _ byte, _ mqtt.MessageHandler) erro
 
 func (f *fakeMQTTClient) Unsubscribe(_ string) error { return nil }
 
-func (f *fakeMQTTClient) SetOnConnectHandler(handler mqtt.ConnectHandler) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-
-	f.onConnect = handler
-}
+func (f *fakeMQTTClient) SetOnConnectHandler(_ mqtt.ConnectHandler) {}
 
 func (f *fakeMQTTClient) SetOnConnectionLostHandler(_ mqtt.ConnectionLostHandler) {}
-
-// fireConnect simulates the MQTT client (re)connecting.
-func (f *fakeMQTTClient) fireConnect() {
-	f.mu.Lock()
-	handler := f.onConnect
-	f.mu.Unlock()
-
-	if handler == nil {
-		panic("connect handler not registered")
-	}
-
-	handler()
-}
 
 // messagesOn returns a snapshot of the messages published to topic.
 func (f *fakeMQTTClient) messagesOn(topic string) []publishedMessage {
@@ -106,7 +112,11 @@ func encodePayload(payload any) string {
 	case []byte:
 		return string(value)
 	default:
-		return fmt.Sprint(value)
+		data, err := json.Marshal(payload)
+		if err != nil {
+			return fmt.Sprint(payload)
+		}
+		return string(data)
 	}
 }
 
@@ -115,9 +125,10 @@ func newTestController(t *testing.T) (*Controller, *fakeMQTTClient) {
 	t.Helper()
 
 	cfg := &config.Config{
-		MQTT: config.MQTTConfig{
+		MQTT: haconfig.MQTTConfig{
 			BaseTopic: testBaseTopic,
-			HomeAssistant: config.HomeAssistantConfig{
+			HomeAssistant: haconfig.HomeAssistantConfig{
+				Enabled:         true,
 				DiscoveryPrefix: testDiscoveryPrefix,
 				StatusTopic:     testHAStatusTopic,
 			},
@@ -127,112 +138,202 @@ func newTestController(t *testing.T) (*Controller, *fakeMQTTClient) {
 		},
 	}
 
-	client := &fakeMQTTClient{}
+	client := newFakeMQTTClient()
 
 	controller := &Controller{
 		config:      cfg,
-		mqttClient:  client,
 		readCounter: make(map[string]bool),
 		logger:      slog.New(slog.DiscardHandler),
+	}
+
+	controller.bridge, _ = bridge.NewWithClient(client, bridge.Options{
+		MQTT:             cfg.MQTT,
+		Logger:           controller.logger,
+		RefreshDiscovery: controller.publishDiscovery,
+	})
+	if controller.bridge == nil {
+		t.Fatal("failed to build test bridge")
 	}
 
 	return controller, client
 }
 
-func TestSetupMQTTHandlersRepublishesAvailabilityOnConnect(t *testing.T) {
+func TestHandleMessagePublishesReading(t *testing.T) {
 	controller, client := newTestController(t)
-	controller.setupMQTTHandlers()
 
-	client.fireConnect()
-
-	statuses := client.messagesOn(testStatusTopic)
-	if len(statuses) != 1 {
-		t.Fatalf("published %d messages to %s, want 1", len(statuses), testStatusTopic)
+	if err := controller.handleMessage(&decoder.Message{
+		MeterID:     testMeterNumber,
+		Consumption: 42,
+		Protocol:    testProtocol,
+	}); err != nil {
+		t.Fatalf("handleMessage() failed: %v", err)
 	}
 
-	if statuses[0].payload != availabilityOnline {
-		t.Errorf("availability payload = %q, want %q", statuses[0].payload, availabilityOnline)
+	state := client.messagesOn(testStateTopic)
+	if len(state) != 1 {
+		t.Fatalf("published %d state messages, want 1", len(state))
 	}
-	if !statuses[0].retain {
-		t.Error("availability message must be retained")
+	if !state[0].retain {
+		t.Error("state message must be retained")
 	}
-	if statuses[0].qos != 1 {
-		t.Errorf("availability QoS = %d, want 1", statuses[0].qos)
-	}
-
-	discoveryTopic := discovery.GenerateDiscoveryTopic(testDiscoveryPrefix, testMeterID)
-	if got := len(client.messagesOn(discoveryTopic)); got != 1 {
-		t.Errorf("published %d discovery messages, want 1", got)
-	}
-}
-
-func TestHandleHAStatusOnlyActsOnOnline(t *testing.T) {
-	discoveryTopic := discovery.GenerateDiscoveryTopic(testDiscoveryPrefix, testMeterID)
-
-	tests := []struct {
-		name          string
-		payload       string
-		wantDiscovery bool
-	}{
-		{name: "birth message", payload: availabilityOnline, wantDiscovery: true},
-		{name: "birth message with whitespace", payload: " online\n", wantDiscovery: true},
-		{name: "will message", payload: availabilityOffline, wantDiscovery: false},
+	if state[0].qos != 1 {
+		t.Errorf("state QoS = %d, want 1", state[0].qos)
 	}
 
-	for _, test := range tests {
-		t.Run(test.name, func(t *testing.T) {
-			controller, client := newTestController(t)
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(state[0].payload), &payload); err != nil {
+		t.Fatalf("state payload is not JSON: %v", err)
+	}
+	if payload["reading"] != float64(42) {
+		t.Errorf("reading = %v, want 42", payload["reading"])
+	}
+	if _, ok := payload["lastseen"]; !ok {
+		t.Error("state payload must carry lastseen")
+	}
 
-			controller.handleHAStatus(testHAStatusTopic, []byte(test.payload))
-
-			gotDiscovery := len(client.messagesOn(discoveryTopic)) > 0
-			if gotDiscovery != test.wantDiscovery {
-				t.Errorf("discovery republished = %t, want %t", gotDiscovery, test.wantDiscovery)
-			}
-		})
+	if got := len(client.messagesOn(testAttrTopic)); got != 1 {
+		t.Errorf("published %d attribute messages, want 1", got)
 	}
 }
 
 func TestHandleMessageReassertsAvailability(t *testing.T) {
 	controller, client := newTestController(t)
 
-	controller.handleMessage(&decoder.Message{
+	if err := controller.handleMessage(&decoder.Message{
 		MeterID:     testMeterNumber,
 		Consumption: 42,
-		Protocol:    "scm+",
-	})
-
-	stateTopic := discovery.GenerateStateTopic(testBaseTopic, testMeterID)
-	if got := len(client.messagesOn(stateTopic)); got != 1 {
-		t.Errorf("published %d state messages, want 1", got)
+		Protocol:    testProtocol,
+	}); err != nil {
+		t.Fatalf("handleMessage() failed: %v", err)
 	}
 
 	statuses := client.messagesOn(testStatusTopic)
 	if len(statuses) != 1 {
 		t.Fatalf("published %d availability messages, want 1", len(statuses))
 	}
-	if statuses[0].payload != availabilityOnline {
-		t.Errorf("availability payload = %q, want %q", statuses[0].payload, availabilityOnline)
+	if statuses[0].payload != bridge.AvailabilityOnline {
+		t.Errorf("availability payload = %q, want %q", statuses[0].payload, bridge.AvailabilityOnline)
 	}
 	if !statuses[0].retain {
 		t.Error("availability message must be retained")
+	}
+}
+
+func TestHandleMessageUnknownMeter(t *testing.T) {
+	controller, client := newTestController(t)
+
+	err := controller.handleMessage(&decoder.Message{
+		MeterID:     99999999,
+		Consumption: 1,
+		Protocol:    testProtocol,
+	})
+	if !errors.Is(err, ErrMeterNotFound) {
+		t.Fatalf("handleMessage() error = %v, want %v", err, ErrMeterNotFound)
+	}
+
+	// Availability is re-asserted even for an unknown meter, because the
+	// last-will race is independent of the reading.
+	if got := len(client.messagesOn(testStatusTopic)); got != 1 {
+		t.Errorf("published %d availability messages, want 1", got)
+	}
+}
+
+func TestHandleMessageNilIsNoOp(t *testing.T) {
+	controller, client := newTestController(t)
+
+	if err := controller.handleMessage(nil); err != nil {
+		t.Fatalf("handleMessage(nil) failed: %v", err)
+	}
+	if len(client.messagesOn(testStatusTopic)) != 0 {
+		t.Error("handleMessage(nil) must not publish")
+	}
+}
+
+func TestPublishDiscovery(t *testing.T) {
+	controller, client := newTestController(t)
+
+	controller.publishDiscovery()
+
+	discoveryMessages := client.messagesOn(testDiscoveryTopic)
+	if len(discoveryMessages) != 1 {
+		t.Fatalf("published %d discovery messages, want 1", len(discoveryMessages))
+	}
+	if !discoveryMessages[0].retain {
+		t.Error("discovery message must be retained")
 	}
 }
 
 func TestShutdownPublishesRetainedOffline(t *testing.T) {
 	controller, client := newTestController(t)
-	controller.cancel = func() {}
 
-	controller.Shutdown()
+	controller.shutdown()
 
 	statuses := client.messagesOn(testStatusTopic)
 	if len(statuses) != 1 {
 		t.Fatalf("published %d availability messages, want 1", len(statuses))
 	}
-	if statuses[0].payload != availabilityOffline {
-		t.Errorf("availability payload = %q, want %q", statuses[0].payload, availabilityOffline)
+	if statuses[0].payload != bridge.AvailabilityOffline {
+		t.Errorf("availability payload = %q, want %q", statuses[0].payload, bridge.AvailabilityOffline)
 	}
 	if !statuses[0].retain {
 		t.Error("availability message must be retained")
 	}
+	if client.IsConnected() {
+		t.Error("client must be disconnected after shutdown")
+	}
 }
+
+func TestAllMetersReadAndReset(t *testing.T) {
+	controller, _ := newTestController(t)
+
+	if controller.allMetersRead() {
+		t.Error("allMetersRead() = true before any reading")
+	}
+
+	if err := controller.handleMessage(&decoder.Message{
+		MeterID:     testMeterNumber,
+		Consumption: 42,
+		Protocol:    testProtocol,
+	}); err != nil {
+		t.Fatalf("handleMessage() failed: %v", err)
+	}
+
+	if !controller.allMetersRead() {
+		t.Error("allMetersRead() = false after the only meter reported")
+	}
+
+	controller.resetReadCounter()
+
+	if controller.allMetersRead() {
+		t.Error("allMetersRead() = true after reset")
+	}
+}
+
+func TestFormattedReading(t *testing.T) {
+	controller, client := newTestController(t)
+	controller.config.Meters[0].Format = "##.##"
+
+	if err := controller.handleMessage(&decoder.Message{
+		MeterID:     testMeterNumber,
+		Consumption: 1234,
+		Protocol:    testProtocol,
+	}); err != nil {
+		t.Fatalf("handleMessage() failed: %v", err)
+	}
+
+	state := client.messagesOn(testStateTopic)
+	if len(state) != 1 {
+		t.Fatalf("published %d state messages, want 1", len(state))
+	}
+
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(state[0].payload), &payload); err != nil {
+		t.Fatalf("state payload is not JSON: %v", err)
+	}
+	if payload["reading"] != 12.34 {
+		t.Errorf("reading = %v, want 12.34", payload["reading"])
+	}
+}
+
+// Ensure the test helper does not drift from the interface.
+var _ mqtt.Client = (*fakeMQTTClient)(nil)
