@@ -44,15 +44,17 @@ func TestNewDecoder(t *testing.T) {
 		t.Error("Decoder logger not set correctly")
 	}
 
-	if decoder.msgChan == nil {
+	msgChan, errChan, doneChan := decoder.Channels()
+
+	if msgChan == nil {
 		t.Error("Message channel not initialized")
 	}
 
-	if decoder.errChan == nil {
+	if errChan == nil {
 		t.Error("Error channel not initialized")
 	}
 
-	if decoder.doneChan == nil {
+	if doneChan == nil {
 		t.Error("Done channel not initialized")
 	}
 
