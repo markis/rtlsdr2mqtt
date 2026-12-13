@@ -2,3 +2,6 @@ coverage.*
 
 # Binary output
 /rtlsdr2mqtt
+
+# codegraph index (local tooling)
+.codegraph/
