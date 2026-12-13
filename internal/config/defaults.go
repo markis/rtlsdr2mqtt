@@ -35,7 +35,7 @@ func DefaultConfig() *Config {
 		config.SDR.AGCEnabled = true
 		config.SDR.DeviceRetrySeconds = DefaultDeviceRetrySeconds
 		config.MQTT.Port = haconfig.DefaultMQTTPort
-		config.MQTT.HomeAssistant.Enabled = true
+		config.MQTT.HomeAssistant.Enabled = haconfig.Bool(true)
 		config.MQTT.HomeAssistant.DiscoveryPrefix = haconfig.DefaultDiscoveryPrefix
 		config.MQTT.HomeAssistant.StatusTopic = haconfig.DefaultHomeAssistantStatusTopic
 	}

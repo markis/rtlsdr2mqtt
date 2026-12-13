@@ -154,8 +154,8 @@ func assertLastSeenComponent(t *testing.T, payload *hads.Payload) {
 	if lastSeen.DeviceClass != "timestamp" {
 		t.Errorf("Expected device class 'timestamp', got %s", lastSeen.DeviceClass)
 	}
-	if lastSeen.ValueTemplate != "{{ value_json.lastseen }}" {
-		t.Errorf("Expected value template '{{ value_json.lastseen }}', got %s", lastSeen.ValueTemplate)
+	if lastSeen.ValueTemplate != "{{ value_json['lastseen'] }}" {
+		t.Errorf("Expected value template '{{ value_json['lastseen'] }}', got %s", lastSeen.ValueTemplate)
 	}
 	if lastSeen.UniqueID != "12345678_lastseen" {
 		t.Errorf("Expected unique ID '12345678_lastseen', got %s", lastSeen.UniqueID)
@@ -240,7 +240,7 @@ func TestGenerateDiscoveryPayloadLastSeenValueTemplate(t *testing.T) {
 	payload := GenerateDiscoveryPayload(testBaseTopic, meter)
 	lastSeen := payload.Components["12345678_lastseen"]
 
-	expectedTemplate := "{{ value_json.lastseen }}"
+	expectedTemplate := "{{ value_json['lastseen'] }}"
 	if lastSeen.ValueTemplate != expectedTemplate {
 		t.Errorf("Expected value template '%s', got '%s'", expectedTemplate, lastSeen.ValueTemplate)
 	}

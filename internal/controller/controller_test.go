@@ -128,7 +128,7 @@ func newTestController(t *testing.T) (*Controller, *fakeMQTTClient) {
 		MQTT: haconfig.MQTTConfig{
 			BaseTopic: testBaseTopic,
 			HomeAssistant: haconfig.HomeAssistantConfig{
-				Enabled:         true,
+				Enabled:         haconfig.Bool(true),
 				DiscoveryPrefix: testDiscoveryPrefix,
 				StatusTopic:     testHAStatusTopic,
 			},
