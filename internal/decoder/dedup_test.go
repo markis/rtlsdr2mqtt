@@ -74,8 +74,10 @@ func TestDecodeBlockDedupAcrossBlocks(t *testing.T) {
 		t.Fatal("expected new message to be forwarded")
 	}
 
+	msgChan, _, _ := d.Channels()
+
 	select {
-	case got := <-d.msgChan:
+	case got := <-msgChan:
 		if got.MeterIDString() != "12345678" {
 			t.Errorf("expected first forwarded meter 12345678, got %s", got.MeterIDString())
 		}
@@ -83,7 +85,7 @@ func TestDecodeBlockDedupAcrossBlocks(t *testing.T) {
 		t.Fatal("expected a forwarded message on msgChan")
 	}
 	select {
-	case got := <-d.msgChan:
+	case got := <-msgChan:
 		if got.MeterIDString() != "87654321" {
 			t.Errorf("expected second forwarded meter 87654321, got %s", got.MeterIDString())
 		}

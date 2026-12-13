@@ -59,11 +59,12 @@ type Decoder struct {
 
 	watchdogTimeout time.Duration
 	cancelFunc      context.CancelFunc
-	doneChan        chan struct{}
 	wg              sync.WaitGroup
 
-	msgChan   chan *Message
-	errChan   chan error
+	// chans holds the channels of the current run. Stop swaps in a fresh set
+	// once the previous run has finished, so readers can snapshot it without
+	// taking mu and never observe a partially updated trio.
+	chans     atomic.Pointer[channelSet]
 	isRunning atomic.Bool
 	mu        sync.Mutex // Only used for Start/Stop synchronization
 
@@ -85,23 +86,41 @@ type Message struct {
 	Raw         protocol.Message
 }
 
+// channelSet is the channel group belonging to one decoder run. Stop replaces
+// the whole set, so a reader that snapshotted the previous run keeps a valid,
+// fully initialized trio instead of a mix of old and new channels.
+type channelSet struct {
+	msg  chan *Message
+	err  chan error
+	done chan struct{}
+}
+
+// newChannelSet returns the channels for a fresh decoder run.
+func newChannelSet() *channelSet {
+	return &channelSet{
+		msg:  make(chan *Message, 100),
+		err:  make(chan error, 10),
+		done: make(chan struct{}),
+	}
+}
+
 // NewDecoder creates a new decoder instance.
 func NewDecoder(cfg *config.Config, logger *slog.Logger) *Decoder {
 	if logger == nil {
 		logger = slog.Default()
 	}
 
-	return &Decoder{
+	decoder := &Decoder{
 		config:          cfg,
 		acquirer:        sdr.NewDeviceSource(cfg, logger),
 		logger:          logger,
 		watchdogTimeout: DefaultWatchdogTimeout,
-		msgChan:         make(chan *Message, 100),
-		errChan:         make(chan error, 10),
-		doneChan:        make(chan struct{}),
 		sleeper:         sleepContext,
 		now:             time.Now,
 	}
+	decoder.chans.Store(newChannelSet())
+
+	return decoder
 }
 
 // SetDeviceSource replaces the device acquisition source. Tests substitute a
@@ -230,6 +249,10 @@ func (d *Decoder) Start(ctx context.Context) error {
 
 // Stop stops the decoder and releases the SDR device, including any device
 // abandoned mid-recovery: after Stop the decoder holds no device handle.
+//
+// The channels of the finished run stay valid; Channels returns a fresh set for
+// the next run, swapped in atomically so concurrent readers never observe a
+// half-updated trio.
 func (d *Decoder) Stop() error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -244,7 +267,7 @@ func (d *Decoder) Stop() error {
 	if d.cancelFunc != nil {
 		d.cancelFunc()
 	}
-	close(d.doneChan)
+	close(d.chans.Load().done)
 
 	// Wait for goroutines to finish
 	d.wg.Wait()
@@ -263,10 +286,10 @@ func (d *Decoder) Stop() error {
 
 	d.isRunning.Store(false)
 
-	// Recreate channels for potential restart
-	d.msgChan = make(chan *Message, 100)
-	d.errChan = make(chan error, 10)
-	d.doneChan = make(chan struct{})
+	// Swap in fresh channels for a potential restart. Readers that already
+	// hold the previous set keep receiving on it; the set is fully replaced in
+	// one atomic store, never field by field.
+	d.chans.Store(newChannelSet())
 
 	d.logger.Info("Decoder stopped")
 
@@ -279,15 +302,28 @@ func (d *Decoder) IsRunning() bool {
 	return d.isRunning.Load()
 }
 
-// Channels returns the decoder's message, error, and done channels for direct access.
-// This allows the caller to use a select statement with other channels.
+// Channels returns the decoder's message, error, and done channels for direct
+// access, so callers can select on them alongside other channels.
+//
+// It is safe to call from any goroutine: the channels of the current run are
+// snapshotted atomically, and Stop replaces the set rather than mutating it.
+// The returned channels belong to the run that was current at call time and
+// stay valid after a restart; call Channels again to follow the next run.
 func (d *Decoder) Channels() (<-chan *Message, <-chan error, <-chan struct{}) {
-	return d.msgChan, d.errChan, d.doneChan
+	chans := d.chans.Load()
+	return chans.msg, chans.err, chans.done
 }
 
 // ReadMessage reads the next decoded message with a timeout.
 // Note: For better performance in loops, consider using Channels() directly.
 func (d *Decoder) ReadMessage(timeout time.Duration) (*Message, error) {
+	// Snapshot the current run's channels before the running check: if Stop
+	// finishes first, the check reports the stopped state; if it closes the
+	// done channel afterwards, the select observes it. Holding mu across the
+	// select would deadlock Stop, which holds mu while waiting for the run to
+	// finish.
+	chans := d.chans.Load()
+
 	if !d.IsRunning() {
 		return nil, ErrDecoderNotStarted
 	}
@@ -296,13 +332,13 @@ func (d *Decoder) ReadMessage(timeout time.Duration) (*Message, error) {
 	defer timer.Stop()
 
 	select {
-	case msg := <-d.msgChan:
+	case msg := <-chans.msg:
 		return msg, nil
-	case err := <-d.errChan:
+	case err := <-chans.err:
 		return nil, err
 	case <-timer.C:
 		return nil, ErrDecoderTimeout
-	case <-d.doneChan:
+	case <-chans.done:
 		return nil, ErrDecoderStopped
 	}
 }
@@ -545,8 +581,9 @@ func (d *Decoder) handleDecodedMessage(msg protocol.Message, prev, next map[prot
 	decoded := d.convertMessage(msg)
 
 	// Send message (non-blocking)
+	chans := d.chans.Load()
 	select {
-	case d.msgChan <- decoded:
+	case chans.msg <- decoded:
 		return true
 	default:
 		d.logger.Warn("Message channel full, dropping message",
@@ -648,8 +685,9 @@ func (d *Decoder) convertMessage(msg protocol.Message) *Message {
 
 // sendError sends an error to the error channel (non-blocking).
 func (d *Decoder) sendError(err error) {
+	chans := d.chans.Load()
 	select {
-	case d.errChan <- err:
+	case chans.err <- err:
 	default:
 	}
 }
