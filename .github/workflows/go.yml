@@ -1,5 +1,5 @@
 ---
-name: "lint"
+name: "go"
 
 on:
   push:
@@ -19,15 +19,32 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v7
-        with:
-          go-version: stable
-
-      - name: Install libusb development packages
+      # internal/sdr is cgo/linux-only, so the lint and test runs need the
+      # librtlsdr headers that CI's ubuntu image does not ship.
+      - name: Install libusb and librtlsdr development packages
         run: |
           sudo apt-get update
           sudo apt-get install -y libusb-1.0-0-dev librtlsdr-dev
 
-      - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+      - name: Install tools from .config/mise.toml
+        uses: jdx/mise-action@v5
 
+      - name: golangci-lint
+        run: mise exec -- golangci-lint run
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install libusb and librtlsdr development packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libusb-1.0-0-dev librtlsdr-dev
+
+      - name: Install tools from .config/mise.toml
+        uses: jdx/mise-action@v5
+
+      - name: go test
+        run: mise exec -- go test ./...
