@@ -1,6 +1,8 @@
 package decoder
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"os"
 	"slices"
@@ -279,5 +281,37 @@ func TestDecoderErrors(t *testing.T) {
 
 	if ErrShortRead.Error() != "short read from SDR device" {
 		t.Errorf("ErrShortRead has wrong message: %v", ErrShortRead)
+	}
+}
+
+// TestStartFailureDoesNotRetainContext guards the startup error paths: the run
+// context must only exist once startup can no longer fail, so a failed Start
+// leaves no uncanceled child context behind. The scripted acquirer fails the
+// first attempt and succeeds on the retry.
+func TestStartFailureDoesNotRetainContext(t *testing.T) {
+	acquirer := &fakeAcquirer{script: []fakeAcquisition{
+		{err: errTestBusy},
+		{device: &mockSDR{}},
+	}}
+	d, _, _ := newRecoveryDecoder(t, acquirer)
+
+	err := d.Start(context.Background())
+	if !errors.Is(err, errTestBusy) {
+		t.Fatalf("Start() error = %v, want %v", err, errTestBusy)
+	}
+
+	if d.cancelFunc != nil {
+		t.Error("failed Start retained a cancel func, leaking the child context")
+	}
+	if d.IsRunning() {
+		t.Error("failed Start left the decoder marked running")
+	}
+
+	// A later attempt must still start cleanly and retain its own cancel func.
+	ensureDecoderStarted(t, d)
+	defer func() { _ = d.Stop() }()
+
+	if d.cancelFunc == nil {
+		t.Error("successful Start did not retain the run's cancel func")
 	}
 }
