@@ -228,7 +228,7 @@ func (c *PahoClient) configureTLS() (*tls.Config, error) {
 	}
 
 	if c.config.TLSInsecure {
-		tlsConfig.InsecureSkipVerify = true
+		tlsConfig.InsecureSkipVerify = true //nolint:gosec // G402: user-configured insecure TLS
 	}
 
 	// Load CA certificate
