@@ -188,10 +188,6 @@ func (d *Decoder) Start(ctx context.Context) error {
 		return nil
 	}
 
-	// Create internal context
-	ctx, cancel := context.WithCancel(ctx)
-	d.cancelFunc = cancel
-
 	// Initialize the decoder
 	d.decoder = protocol.NewDecoder()
 
@@ -238,6 +234,13 @@ func (d *Decoder) Start(ctx context.Context) error {
 	)
 
 	d.isRunning.Store(true)
+
+	// Create the run context only now that startup cannot fail any more.
+	// Creating it earlier leaked a child context whenever a parser or the
+	// device acquisition failed; nothing before runLoop observes cancellation,
+	// and Stop cannot run concurrently because Start holds mu.
+	ctx, cancel := context.WithCancel(ctx)
+	d.cancelFunc = cancel
 
 	// The supervisor owns the pipeline lifecycle: decode sessions plus
 	// device-loss recovery.
