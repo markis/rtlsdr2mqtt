@@ -1,6 +1,9 @@
 package config
 
-import "github.com/creasty/defaults"
+import (
+	"github.com/creasty/defaults"
+	haconfig "github.com/markis/ha-mqtt/config"
+)
 
 // DefaultGainMode is the default SDR gain mode.
 const DefaultGainMode = "auto"
@@ -8,7 +11,7 @@ const DefaultGainMode = "auto"
 // DefaultDeviceRetrySeconds is the default cap for RTL-SDR re-enumeration
 // poll delays during device recovery. Values below 1 second are rejected at
 // load time; hand-constructed configs fall back to this default.
-const DefaultDeviceRetrySeconds = 5
+const DefaultDeviceRetrySeconds = haconfig.DefaultDeviceRetrySeconds
 
 // deviceClassEnergy is the energy device class value.
 const deviceClassEnergy = "energy"
@@ -31,12 +34,13 @@ func DefaultConfig() *Config {
 		config.SDR.Gain = 0
 		config.SDR.AGCEnabled = true
 		config.SDR.DeviceRetrySeconds = DefaultDeviceRetrySeconds
-		config.MQTT.Port = 1883
-		config.MQTT.BaseTopic = "meters"
+		config.MQTT.Port = haconfig.DefaultMQTTPort
 		config.MQTT.HomeAssistant.Enabled = true
-		config.MQTT.HomeAssistant.DiscoveryPrefix = "homeassistant"
-		config.MQTT.HomeAssistant.StatusTopic = "homeassistant/status"
+		config.MQTT.HomeAssistant.DiscoveryPrefix = haconfig.DefaultDiscoveryPrefix
+		config.MQTT.HomeAssistant.StatusTopic = haconfig.DefaultHomeAssistantStatusTopic
 	}
+
+	config.MQTT.BaseTopic = "meters"
 
 	return config
 }
@@ -58,7 +62,7 @@ func ValidStateClasses() []string {
 
 // ValidVerbosityLevels returns the list of valid verbosity levels.
 func ValidVerbosityLevels() []string {
-	return []string{"none", "error", "warning", "info", "debug"}
+	return haconfig.ValidVerbosityLevels()
 }
 
 // NewMeterConfig returns a new MeterConfig with default values applied.

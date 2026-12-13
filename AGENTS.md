@@ -7,6 +7,12 @@ This guide provides essential information for AI coding assistants working on th
 RTL-SDR to MQTT bridge for smart utility meters with Home Assistant integration. Written in Go 1.25+.
 Reads smart meter data using an RTL-SDR dongle and publishes readings to MQTT.
 
+The MQTT transport, Home Assistant discovery, MQTT configuration, availability
+contract and decoder supervision live in the shared
+[ha-mqtt](https://github.com/markis/ha-mqtt) library. Change them there rather
+than duplicating them here; this repo keeps the SDR, rtlamr decoding, meter
+configuration and entity tables.
+
 ## Build, Test, and Lint Commands
 
 ### Building
@@ -63,7 +69,7 @@ import (
     "fmt"
     
     // Third-party imports second
-    "github.com/eclipse/paho.mqtt.golang"
+    "github.com/markis/ha-mqtt/bridge"
     "gopkg.in/yaml.v3"
     
     // Local imports last (prefixed with module name)
@@ -154,7 +160,7 @@ logger.Debug("Configuration loaded", "meters", len(cfg.Meters), "mqtt_host", cfg
 logger.Error("Failed to connect", "error", err)
 
 // Pass logger through constructors, default to slog.Default()
-func NewClient(config *ClientConfig, logger *slog.Logger) (Client, error) {
+func NewDecoder(cfg *config.Config, logger *slog.Logger) *Decoder {
     if logger == nil {
         logger = slog.Default()
     }
@@ -226,7 +232,8 @@ Always run `make lint` or `make check-all` before committing code.
 
 Key dependencies:
 - `github.com/bemasher/rtlamr` - RTL-SDR AMR meter receiver
-- `github.com/eclipse/paho.mqtt.golang` - MQTT client library
+- `github.com/markis/ha-mqtt` - Shared MQTT transport, Home Assistant discovery, config, bridge and supervision
+- `github.com/bemasher/rtlamr` - RTLAMR protocol decoding
 - `github.com/google/gousb` - USB device access
 - `gopkg.in/yaml.v3` - YAML parsing
 - `github.com/creasty/defaults` - Struct field defaults

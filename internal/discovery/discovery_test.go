@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
+	hads "github.com/markis/ha-mqtt/discovery"
+
 	"rtlsdr2mqtt/internal/config"
-	"rtlsdr2mqtt/internal/mqtt"
 	"rtlsdr2mqtt/pkg/version"
 )
 
 const (
-	testMeterName   = "Test Meter"
-	testBaseTopic   = "rtlamr"
-	testNestedTopic = "test/topic"
+	testMeterName = "Test Meter"
+	testBaseTopic = "rtlamr"
 )
 
 func TestGenerateDiscoveryPayload(t *testing.T) {
@@ -27,8 +27,7 @@ func TestGenerateDiscoveryPayload(t *testing.T) {
 		ForceUpdate:       true,
 	}
 
-	baseTopic := testBaseTopic
-	payload := GenerateDiscoveryPayload(baseTopic, meter)
+	payload := GenerateDiscoveryPayload(testBaseTopic, meter)
 
 	t.Run("device_info", func(t *testing.T) {
 		assertDeviceInfo(t, &payload, meter)
@@ -47,7 +46,7 @@ func TestGenerateDiscoveryPayload(t *testing.T) {
 	})
 }
 
-func assertDeviceInfo(t *testing.T, payload *mqtt.HADiscoveryPayload, meter *config.MeterConfig) {
+func assertDeviceInfo(t *testing.T, payload *hads.Payload, meter *config.MeterConfig) {
 	t.Helper()
 	if payload.Device.Name != meter.Name {
 		t.Errorf("Expected device name '%s', got %s", meter.Name, payload.Device.Name)
@@ -63,7 +62,7 @@ func assertDeviceInfo(t *testing.T, payload *mqtt.HADiscoveryPayload, meter *con
 	}
 }
 
-func assertOriginInfo(t *testing.T, payload *mqtt.HADiscoveryPayload) {
+func assertOriginInfo(t *testing.T, payload *hads.Payload) {
 	t.Helper()
 	if payload.Origin.Name != "rtlsdr2mqtt" {
 		t.Errorf("Expected origin name 'rtlsdr2mqtt', got %s", payload.Origin.Name)
@@ -73,7 +72,7 @@ func assertOriginInfo(t *testing.T, payload *mqtt.HADiscoveryPayload) {
 	}
 }
 
-func assertTopics(t *testing.T, payload *mqtt.HADiscoveryPayload) {
+func assertTopics(t *testing.T, payload *hads.Payload) {
 	t.Helper()
 	expectedStateTopic := "rtlamr/12345678/state"
 	if payload.StateTopic != expectedStateTopic {
@@ -88,7 +87,7 @@ func assertTopics(t *testing.T, payload *mqtt.HADiscoveryPayload) {
 	}
 }
 
-func assertComponents(t *testing.T, payload *mqtt.HADiscoveryPayload, meter *config.MeterConfig) {
+func assertComponents(t *testing.T, payload *hads.Payload, meter *config.MeterConfig) {
 	t.Helper()
 	if len(payload.Components) != 2 {
 		t.Errorf("Expected 2 components, got %d", len(payload.Components))
@@ -98,7 +97,7 @@ func assertComponents(t *testing.T, payload *mqtt.HADiscoveryPayload, meter *con
 	assertLastSeenComponent(t, payload)
 }
 
-func assertReadingComponent(t *testing.T, payload *mqtt.HADiscoveryPayload, meter *config.MeterConfig) {
+func assertReadingComponent(t *testing.T, payload *hads.Payload, meter *config.MeterConfig) {
 	t.Helper()
 	readingKey := "12345678_reading"
 	reading, ok := payload.Components[readingKey]
@@ -106,7 +105,7 @@ func assertReadingComponent(t *testing.T, payload *mqtt.HADiscoveryPayload, mete
 		t.Fatalf("Expected reading component with key '%s'", readingKey)
 	}
 
-	if reading.Platform != "sensor" {
+	if reading.Platform != hads.PlatformSensor {
 		t.Errorf("Expected platform 'sensor', got %s", reading.Platform)
 	}
 	if reading.Name != "Reading" {
@@ -125,36 +124,38 @@ func assertReadingComponent(t *testing.T, payload *mqtt.HADiscoveryPayload, mete
 		t.Errorf("Expected state class '%s', got %s", meter.StateClass, reading.StateClass)
 	}
 	if reading.ExpireAfter != meter.ExpireAfter {
-		t.Errorf("Expected expire after %d, got %d", meter.ExpireAfter, reading.ExpireAfter)
+		t.Errorf("Expected expire_after %d, got %d", meter.ExpireAfter, reading.ExpireAfter)
 	}
-	if !reading.ForceUpdate {
-		t.Error("Expected force update to be true")
+	if reading.ForceUpdate != meter.ForceUpdate {
+		t.Errorf("Expected force_update %t, got %t", meter.ForceUpdate, reading.ForceUpdate)
+	}
+	if reading.JSONAttributesTopic != "rtlamr/12345678/attributes" {
+		t.Errorf("Expected attributes topic 'rtlamr/12345678/attributes', got %s", reading.JSONAttributesTopic)
 	}
 	if reading.UniqueID != "12345678_reading" {
 		t.Errorf("Expected unique ID '12345678_reading', got %s", reading.UniqueID)
 	}
-	expectedAttrTopic := "rtlamr/12345678/attributes"
-	if reading.JSONAttributesTopic != expectedAttrTopic {
-		t.Errorf("Expected attributes topic '%s', got %s", expectedAttrTopic, reading.JSONAttributesTopic)
+	if reading.ValueTemplate != "{{ value_json.reading|float }}" {
+		t.Errorf("Expected reading value template, got %s", reading.ValueTemplate)
 	}
 }
 
-func assertLastSeenComponent(t *testing.T, payload *mqtt.HADiscoveryPayload) {
+func assertLastSeenComponent(t *testing.T, payload *hads.Payload) {
 	t.Helper()
 	lastSeenKey := "12345678_lastseen"
 	lastSeen, ok := payload.Components[lastSeenKey]
 	if !ok {
-		t.Fatalf("Expected last seen component with key '%s'", lastSeenKey)
+		t.Fatalf("Expected lastseen component with key '%s'", lastSeenKey)
 	}
 
-	if lastSeen.Platform != "sensor" {
-		t.Errorf("Expected platform 'sensor', got %s", lastSeen.Platform)
-	}
 	if lastSeen.Name != "Last Seen" {
 		t.Errorf("Expected name 'Last Seen', got %s", lastSeen.Name)
 	}
 	if lastSeen.DeviceClass != "timestamp" {
 		t.Errorf("Expected device class 'timestamp', got %s", lastSeen.DeviceClass)
+	}
+	if lastSeen.ValueTemplate != "{{ value_json.lastseen }}" {
+		t.Errorf("Expected value template '{{ value_json.lastseen }}', got %s", lastSeen.ValueTemplate)
 	}
 	if lastSeen.UniqueID != "12345678_lastseen" {
 		t.Errorf("Expected unique ID '12345678_lastseen', got %s", lastSeen.UniqueID)
@@ -167,8 +168,7 @@ func TestGenerateDiscoveryPayloadMinimalConfig(t *testing.T) {
 		Name: "Minimal Meter",
 	}
 
-	baseTopic := "test"
-	payload := GenerateDiscoveryPayload(baseTopic, meter)
+	payload := GenerateDiscoveryPayload("test", meter)
 
 	if payload.Device.Name != "Minimal Meter" {
 		t.Errorf("Expected device name 'Minimal Meter', got %s", payload.Device.Name)
@@ -206,125 +206,13 @@ func TestGenerateDiscoveryPayloadDeviceClassNone(t *testing.T) {
 		DeviceClass: "none",
 	}
 
-	baseTopic := "test"
-	payload := GenerateDiscoveryPayload(baseTopic, meter)
+	payload := GenerateDiscoveryPayload("test", meter)
 
-	readingKey := "11111111_reading"
-	reading := payload.Components[readingKey]
+	reading := payload.Components["11111111_reading"]
 
 	// "none" device class should not be set
 	if reading.DeviceClass != "" {
 		t.Errorf("Expected empty device class for 'none', got %s", reading.DeviceClass)
-	}
-}
-
-func TestGenerateDiscoveryTopic(t *testing.T) {
-	tests := []struct {
-		haDiscoveryTopic string
-		meterID          string
-		expected         string
-	}{
-		{
-			haDiscoveryTopic: "homeassistant",
-			meterID:          "12345678",
-			expected:         "homeassistant/device/12345678/config",
-		},
-		{
-			haDiscoveryTopic: "ha",
-			meterID:          "99999999",
-			expected:         "ha/device/99999999/config",
-		},
-		{
-			haDiscoveryTopic: "custom/discovery",
-			meterID:          "11223344",
-			expected:         "custom/discovery/device/11223344/config",
-		},
-	}
-
-	for _, tt := range tests {
-		result := GenerateDiscoveryTopic(tt.haDiscoveryTopic, tt.meterID)
-		if result != tt.expected {
-			t.Errorf("GenerateDiscoveryTopic(%s, %s) = %s, expected %s",
-				tt.haDiscoveryTopic, tt.meterID, result, tt.expected)
-		}
-	}
-}
-
-func TestGenerateStateTopic(t *testing.T) {
-	tests := []struct {
-		baseTopic string
-		meterID   string
-		expected  string
-	}{
-		{
-			baseTopic: testBaseTopic,
-			meterID:   "12345678",
-			expected:  "rtlamr/12345678/state",
-		},
-		{
-			baseTopic: testNestedTopic,
-			meterID:   "99999999",
-			expected:  "test/topic/99999999/state",
-		},
-	}
-
-	for _, tt := range tests {
-		result := GenerateStateTopic(tt.baseTopic, tt.meterID)
-		if result != tt.expected {
-			t.Errorf("GenerateStateTopic(%s, %s) = %s, expected %s",
-				tt.baseTopic, tt.meterID, result, tt.expected)
-		}
-	}
-}
-
-func TestGenerateAttributesTopic(t *testing.T) {
-	tests := []struct {
-		baseTopic string
-		meterID   string
-		expected  string
-	}{
-		{
-			baseTopic: testBaseTopic,
-			meterID:   "12345678",
-			expected:  "rtlamr/12345678/attributes",
-		},
-		{
-			baseTopic: testNestedTopic,
-			meterID:   "99999999",
-			expected:  "test/topic/99999999/attributes",
-		},
-	}
-
-	for _, tt := range tests {
-		result := GenerateAttributesTopic(tt.baseTopic, tt.meterID)
-		if result != tt.expected {
-			t.Errorf("GenerateAttributesTopic(%s, %s) = %s, expected %s",
-				tt.baseTopic, tt.meterID, result, tt.expected)
-		}
-	}
-}
-
-func TestGenerateStatusTopic(t *testing.T) {
-	tests := []struct {
-		baseTopic string
-		expected  string
-	}{
-		{
-			baseTopic: testBaseTopic,
-			expected:  "rtlamr/status",
-		},
-		{
-			baseTopic: testNestedTopic,
-			expected:  "test/topic/status",
-		},
-	}
-
-	for _, tt := range tests {
-		result := GenerateStatusTopic(tt.baseTopic)
-		if result != tt.expected {
-			t.Errorf("GenerateStatusTopic(%s) = %s, expected %s",
-				tt.baseTopic, result, tt.expected)
-		}
 	}
 }
 

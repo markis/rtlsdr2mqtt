@@ -1,13 +1,17 @@
 package config
 
-import "time"
+import (
+	"time"
+
+	haconfig "github.com/markis/ha-mqtt/config"
+)
 
 // Config represents the complete application configuration.
 type Config struct {
-	General GeneralConfig `json:"general" yaml:"general"`
-	SDR     SDRConfig     `json:"sdr"     yaml:"sdr"`
-	MQTT    MQTTConfig    `json:"mqtt"    yaml:"mqtt"`
-	Meters  []MeterConfig `json:"meters"  yaml:"meters"`
+	General GeneralConfig       `json:"general" yaml:"general"`
+	SDR     SDRConfig           `json:"sdr"     yaml:"sdr"`
+	MQTT    haconfig.MQTTConfig `json:"mqtt"    yaml:"mqtt"`
+	Meters  []MeterConfig       `json:"meters"  yaml:"meters"`
 }
 
 // GeneralConfig holds general application settings.
@@ -32,37 +36,7 @@ type SDRConfig struct {
 // re-enumeration as a duration. LoadConfig rejects values below 1 second;
 // hand-constructed configs fall back to DefaultDeviceRetrySeconds here.
 func (s SDRConfig) DeviceRetryInterval() time.Duration {
-	if s.DeviceRetrySeconds < 1 {
-		return time.Duration(DefaultDeviceRetrySeconds) * time.Second
-	}
-	return time.Duration(s.DeviceRetrySeconds) * time.Second
-}
-
-// TLSConfig holds TLS/SSL configuration for MQTT connections.
-type TLSConfig struct {
-	Enabled  bool   `json:"enabled"  yaml:"enabled"  default:"false"`
-	Insecure bool   `json:"insecure" yaml:"insecure" default:"false"`
-	CA       string `json:"ca"       yaml:"ca"       default:""`
-	Cert     string `json:"cert"     yaml:"cert"     default:""`
-	Keyfile  string `json:"keyfile"  yaml:"keyfile"  default:""`
-}
-
-// HomeAssistantConfig holds Home Assistant integration settings.
-type HomeAssistantConfig struct {
-	Enabled         bool   `json:"enabled"          yaml:"enabled"          default:"true"`
-	DiscoveryPrefix string `json:"discovery_prefix" yaml:"discovery_prefix" default:"homeassistant"`
-	StatusTopic     string `json:"status_topic"     yaml:"status_topic"     default:"homeassistant/status"`
-}
-
-// MQTTConfig holds MQTT broker configuration.
-type MQTTConfig struct {
-	Host          string              `json:"host"          yaml:"host"          default:""`
-	Port          int                 `json:"port"          yaml:"port"          default:"1883"`
-	User          string              `json:"user"          yaml:"user"          default:""`
-	Password      string              `json:"password"      yaml:"password"      default:""`
-	TLS           TLSConfig           `json:"tls"           yaml:"tls"`
-	BaseTopic     string              `json:"base_topic"    yaml:"base_topic"    default:"meters"`
-	HomeAssistant HomeAssistantConfig `json:"homeassistant" yaml:"homeassistant"`
+	return haconfig.DeviceRetryInterval(s.DeviceRetrySeconds)
 }
 
 // MeterConfig represents a single meter configuration.

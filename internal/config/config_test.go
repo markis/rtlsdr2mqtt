@@ -25,9 +25,8 @@ const (
 )
 
 func TestDefaultValues(t *testing.T) {
-	config := &Config{}
-	err := defaults.Set(config)
-	if err != nil {
+	config := DefaultConfig()
+	if err := defaults.Set(config); err != nil {
 		t.Fatalf("Failed to set defaults: %v", err)
 	}
 
@@ -134,64 +133,6 @@ func TestDefaultConfig(t *testing.T) {
 
 	if config.SDR.FreqCorrection != 0 {
 		t.Errorf("Expected FreqCorrection 0, got %d", config.SDR.FreqCorrection)
-	}
-}
-
-func TestGetIntFromString(t *testing.T) {
-	tests := []struct {
-		input        string
-		defaultValue int
-		expected     int
-	}{
-		{"", 10, 10},
-		{"123", 10, 123},
-		{"0", 10, 0},
-		{"-5", 10, -5},
-		{testInvalidValue, 10, 10},
-		{"12.34", 10, 10},
-	}
-
-	for _, tt := range tests {
-		result := GetIntFromString(tt.input, tt.defaultValue)
-		if result != tt.expected {
-			t.Errorf("GetIntFromString(%q, %d) = %d, expected %d", tt.input, tt.defaultValue, result, tt.expected)
-		}
-	}
-}
-
-func TestGetBoolFromString(t *testing.T) {
-	tests := []struct {
-		input        string
-		defaultValue bool
-		expected     bool
-	}{
-		{"", true, true},
-		{"", false, false},
-		{"true", false, true},
-		{"True", false, true},
-		{"TRUE", false, true},
-		{"1", false, true},
-		{"yes", false, true},
-		{"Yes", false, true},
-		{"on", false, true},
-		{"On", false, true},
-		{"false", true, false},
-		{"False", true, false},
-		{"FALSE", true, false},
-		{"0", true, false},
-		{"no", true, false},
-		{"No", true, false},
-		{"off", true, false},
-		{"Off", true, false},
-		{testInvalidValue, true, true},
-		{testInvalidValue, false, false},
-	}
-
-	for _, tt := range tests {
-		result := GetBoolFromString(tt.input, tt.defaultValue)
-		if result != tt.expected {
-			t.Errorf("GetBoolFromString(%q, %v) = %v, expected %v", tt.input, tt.defaultValue, result, tt.expected)
-		}
 	}
 }
 

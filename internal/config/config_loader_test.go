@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	haconfig "github.com/markis/ha-mqtt/config"
 )
 
 const (
@@ -364,33 +366,9 @@ meters:
 	}
 }
 
-func TestFileExists(t *testing.T) {
-	tmpDir := t.TempDir()
-
-	// Test existing file
-	existingFile := filepath.Join(tmpDir, "existing.txt")
-	if err := os.WriteFile(existingFile, []byte("test"), 0o600); err != nil {
-		t.Fatalf("Failed to write test file: %v", err)
-	}
-
-	if !fileExists(existingFile) {
-		t.Error("fileExists returned false for existing file")
-	}
-
-	// Test non-existent file
-	if fileExists(filepath.Join(tmpDir, "nonexistent.txt")) {
-		t.Error("fileExists returned true for non-existent file")
-	}
-
-	// Test directory
-	if fileExists(tmpDir) {
-		t.Error("fileExists returned true for directory")
-	}
-}
-
 func TestValidateConfigEmptyMeterID(t *testing.T) {
 	config := &Config{
-		MQTT: MQTTConfig{Host: testMQTTHost},
+		MQTT: haconfig.MQTTConfig{Host: testMQTTHost},
 		Meters: []MeterConfig{
 			{
 				ID:       "",
@@ -408,7 +386,7 @@ func TestValidateConfigEmptyMeterID(t *testing.T) {
 
 func TestValidateConfigEmptyMeterName(t *testing.T) {
 	config := &Config{
-		MQTT: MQTTConfig{Host: testMQTTHost},
+		MQTT: haconfig.MQTTConfig{Host: testMQTTHost},
 		Meters: []MeterConfig{
 			{
 				ID:       "12345",
@@ -426,7 +404,7 @@ func TestValidateConfigEmptyMeterName(t *testing.T) {
 
 func TestValidateConfigEmptyMeterProtocol(t *testing.T) {
 	config := &Config{
-		MQTT: MQTTConfig{Host: testMQTTHost},
+		MQTT: haconfig.MQTTConfig{Host: testMQTTHost},
 		Meters: []MeterConfig{
 			{
 				ID:       "12345",
