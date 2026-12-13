@@ -29,5 +29,9 @@ jobs:
           sudo apt-get install -y libusb-1.0-0-dev librtlsdr-dev
 
       - name: golangci-lint
+        # Pinned: the action resolves `latest` by default, so a newer release
+        # can change results (and turn main red) without a code change — e.g.
+        # gosec G402 started firing under v2.16.0.
         uses: golangci/golangci-lint-action@v9
-
+        with:
+          version: v2.16.0
