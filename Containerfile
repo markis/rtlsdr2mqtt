@@ -43,7 +43,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
   . /tmp/buildenv && go build -a -ldflags "-X rtlsdr2mqtt/pkg/version.Version=${VERSION}" -o rtlsdr2mqtt ./cmd/rtlsdr2mqtt
 
 # Production stage
-FROM alpine:3.21
+FROM alpine:3.25
 
 # Enable healthcheck by default
 ENV HEALTHCHECK_FILE=/var/run/healthcheck
