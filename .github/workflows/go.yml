@@ -28,6 +28,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libusb-1.0-0-dev librtlsdr-dev
 
+      - name: Install tools from mise.toml
+        uses: jdx/mise-action@v5
+
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v9
+        run: golangci-lint run
 
