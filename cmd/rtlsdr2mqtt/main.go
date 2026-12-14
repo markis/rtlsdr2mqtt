@@ -1,3 +1,5 @@
+// Package main is the entry point for the rtlsdr2mqtt bridge, which reads smart
+// utility meter data from an RTL-SDR dongle and publishes it to MQTT.
 package main
 
 import (
@@ -24,13 +26,19 @@ func main() {
 
 	// Show version
 	if *showVersion {
-		_, _ = os.Stdout.WriteString(version.BuildInfo() + "\n")
+		if _, err := os.Stdout.WriteString(version.BuildInfo() + "\n"); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to write version: %v\n", err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 
 	// Show help
 	if *showHelp {
-		showUsage()
+		if err := showUsage(); err != nil {
+			fmt.Fprintf(os.Stderr, "Failed to show usage: %v\n", err)
+			os.Exit(1)
+		}
 		os.Exit(0)
 	}
 
@@ -94,7 +102,7 @@ func setupLogger(verbosity string) *slog.Logger {
 }
 
 // showUsage displays usage information.
-func showUsage() {
+func showUsage() error {
 	usage := version.BuildInfo() + `
 RTL-SDR to MQTT Bridge for Home Assistant
 
@@ -114,5 +122,9 @@ Configuration file search order:
 
 For more information, visit: https://github.com/markis/rtlsdr2mqtt
 `
-	_, _ = os.Stdout.WriteString(usage)
+	if _, err := os.Stdout.WriteString(usage); err != nil {
+		return fmt.Errorf("failed to write usage: %w", err)
+	}
+
+	return nil
 }

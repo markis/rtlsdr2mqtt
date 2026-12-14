@@ -37,6 +37,7 @@ const (
 	DefaultWatchdogTimeout = 30 * time.Second
 )
 
+// Errors reported by the decoder while starting, streaming, or shutting down.
 var (
 	ErrDecoderNotStarted  = errors.New("decoder is not started")
 	ErrDecoderStopped     = errors.New("decoder has been stopped")
@@ -358,13 +359,17 @@ func (d *Decoder) openDevice() (sdr.SDR, sdr.Stream, string, error) {
 	}
 
 	if cfgErr := d.configureDevice(device); cfgErr != nil {
-		_ = device.Close()
+		if closeErr := device.Close(); closeErr != nil {
+			d.logger.Warn("failed to close RTL-SDR device after configuration error", "error", closeErr)
+		}
 		return nil, sdr.Stream{}, "", fmt.Errorf("failed to configure RTL-SDR device: %w", cfgErr)
 	}
 
 	stream, err := d.startStream(device)
 	if err != nil {
-		_ = device.Close()
+		if closeErr := device.Close(); closeErr != nil {
+			d.logger.Warn("failed to close RTL-SDR device after stream start error", "error", closeErr)
+		}
 		return nil, sdr.Stream{}, "", err
 	}
 
@@ -499,32 +504,14 @@ func (d *Decoder) decodeSession(ctx context.Context, stream sdr.Stream) sessionO
 				// Errors closed without a value only happens when the stream
 				// ended without a classified cause; treat it as an
 				// unexpected closure of a dead pipe.
-				return sessionOutcome{err: fmt.Errorf("%w: %w", sdr.ErrDeviceLost, ErrSampleStreamClosed), lost: true, progressed: progressed}
+				return closedStreamOutcome(progressed)
 			}
-			if sdr.IsDeviceLost(streamErr) {
-				return sessionOutcome{err: streamErr, lost: true, progressed: progressed}
-			}
-			return sessionOutcome{err: streamErr, progressed: progressed}
+			return streamErrorOutcome(streamErr, progressed)
 		case block, ok := <-stream.Samples:
 			if !ok {
-				// The sample channel closed. When the device reports a
-				// terminal error it is already queued on Errors, so recover
-				// the classified cause here before falling back to a plain
-				// unexpected closure. Note the ok check: receiving from a
-				// closed, drained Errors channel yields a nil error, which
-				// must not masquerade as a clean shutdown.
-				select {
-				case streamErr, ok := <-stream.Errors:
-					if ok {
-						if sdr.IsDeviceLost(streamErr) {
-							return sessionOutcome{err: streamErr, lost: true, progressed: progressed}
-						}
-						return sessionOutcome{err: streamErr, progressed: progressed}
-					}
-				default:
-				}
-				d.logger.Error("Sample stream closed unexpectedly")
-				return sessionOutcome{err: fmt.Errorf("%w: %w", sdr.ErrDeviceLost, ErrSampleStreamClosed), lost: true, progressed: progressed}
+				// The sample channel closed. Resolve the classified cause
+				// from the error channel when it is already queued.
+				return d.closedSampleOutcome(stream, progressed)
 			}
 
 			progressed = true
@@ -533,6 +520,45 @@ func (d *Decoder) decodeSession(ctx context.Context, stream sdr.Stream) sessionO
 			prev, next = d.decodeBlock(block, prev, next)
 		}
 	}
+}
+
+// streamErrorOutcome classifies a terminal error read from the stream error
+// channel, flagging device loss so the caller can trigger recovery.
+func streamErrorOutcome(streamErr error, progressed bool) sessionOutcome {
+	if sdr.IsDeviceLost(streamErr) {
+		return sessionOutcome{err: streamErr, lost: true, progressed: progressed}
+	}
+
+	return sessionOutcome{err: streamErr, progressed: progressed}
+}
+
+// closedStreamOutcome reports a stream that ended without ever delivering a
+// terminal error, which means the underlying pipe died unexpectedly.
+func closedStreamOutcome(progressed bool) sessionOutcome {
+	return sessionOutcome{
+		err:        fmt.Errorf("%w: %w", sdr.ErrDeviceLost, ErrSampleStreamClosed),
+		lost:       true,
+		progressed: progressed,
+	}
+}
+
+// closedSampleOutcome resolves why the sample channel closed. When the device
+// reported a terminal error it is already queued on stream.Errors, so recover
+// the classified cause before falling back to an unexpected closure. The ok
+// check matters: receiving from a closed, drained error channel yields a nil
+// error, which must not masquerade as a clean shutdown.
+func (d *Decoder) closedSampleOutcome(stream sdr.Stream, progressed bool) sessionOutcome {
+	select {
+	case streamErr, ok := <-stream.Errors:
+		if ok {
+			return streamErrorOutcome(streamErr, progressed)
+		}
+	default:
+	}
+
+	d.logger.Error("Sample stream closed unexpectedly")
+
+	return closedStreamOutcome(progressed)
 }
 
 // decodeBlock runs one sample block through the decoder and forwards new
@@ -630,7 +656,9 @@ func (d *Decoder) recoverDevice(ctx context.Context, cause error, prevProgress b
 			// A shutdown may have landed between acquisition and the swap;
 			// never leave a freshly opened device behind.
 			if ctxErr := ctx.Err(); ctxErr != nil {
-				_ = device.Close()
+				if closeErr := device.Close(); closeErr != nil {
+					d.logger.Warn("failed to close RTL-SDR device after shutdown race", "error", closeErr)
+				}
 				return sdr.Stream{}, false
 			}
 			d.sdr = device

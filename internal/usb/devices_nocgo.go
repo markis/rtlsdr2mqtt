@@ -4,11 +4,15 @@
 package usb
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 )
 
-// SupportedDeviceIDs contains the list of supported RTL-SDR device IDs
+// ErrNoRTLSDRDevicesFound is returned when no supported RTL-SDR device is present.
+var ErrNoRTLSDRDevicesFound = errors.New("no RTL-SDR devices found")
+
+// SupportedDeviceIDs contains the list of supported RTL-SDR device IDs.
 var SupportedDeviceIDs = []string{
 	"0458:707f",
 	"048d:9135",
@@ -33,7 +37,7 @@ var SupportedDeviceIDs = []string{
 	"1f4d:d803",
 }
 
-// DeviceInfo represents information about a USB device (stub for no-CGO builds)
+// DeviceInfo represents information about a USB device (stub for no-CGO builds).
 type DeviceInfo struct {
 	BusNumber     int
 	DeviceAddress int
@@ -42,12 +46,12 @@ type DeviceInfo struct {
 	BusDevice     string // Format: "BUS:DEV" (e.g., "001:003")
 }
 
-// String returns a string representation of the device
+// String returns a string representation of the device.
 func (d DeviceInfo) String() string {
 	return fmt.Sprintf("%s (%04x:%04x)", d.BusDevice, d.VendorID, d.ProductID)
 }
 
-// FindRTLSDRDevices returns a mock device list when CGO is disabled
+// FindRTLSDRDevices returns a mock device list when CGO is disabled.
 func FindRTLSDRDevices(logger *slog.Logger) ([]DeviceInfo, error) {
 	if logger == nil {
 		logger = slog.Default()
@@ -67,7 +71,7 @@ func FindRTLSDRDevices(logger *slog.Logger) ([]DeviceInfo, error) {
 	return []DeviceInfo{mockDevice}, nil
 }
 
-// GetFirstDevice returns a mock device when CGO is disabled
+// GetFirstDevice returns a mock device when CGO is disabled.
 func GetFirstDevice(logger *slog.Logger) (*DeviceInfo, error) {
 	devices, err := FindRTLSDRDevices(logger)
 	if err != nil {
@@ -75,13 +79,13 @@ func GetFirstDevice(logger *slog.Logger) (*DeviceInfo, error) {
 	}
 
 	if len(devices) == 0 {
-		return nil, fmt.Errorf("no RTL-SDR devices found (CGO disabled)")
+		return nil, fmt.Errorf("%w: built without CGO", ErrNoRTLSDRDevicesFound)
 	}
 
 	return &devices[0], nil
 }
 
-// FindDeviceByBusDevice returns a mock device when CGO is disabled
+// FindDeviceByBusDevice returns a mock device when CGO is disabled.
 func FindDeviceByBusDevice(busDevice string, logger *slog.Logger) (*DeviceInfo, error) {
 	if logger == nil {
 		logger = slog.Default()
