@@ -9,6 +9,8 @@ import (
 	"strings"
 )
 
+// ErrIgnoredLine is returned when a line should be skipped, such as empty or
+// non-JSON output from rtlamr.
 var ErrIgnoredLine = errors.New("ignored rtlamr output line")
 
 // Parser handles parsing rtlamr output.

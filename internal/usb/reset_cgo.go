@@ -16,6 +16,7 @@ import (
 
 const usbDevfsReset = 0x5514 // Linux USB device reset ioctl
 
+// Errors returned while validating and resetting USB devices.
 var (
 	ErrInvalidDeviceFormat = errors.New("invalid device format, expected BUS:DEV")
 	ErrNotCharacterDevice  = errors.New("not a character device")
@@ -70,7 +71,11 @@ func ResetUSBDevice(busDevice string, logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("failed to open device %s: %w", cleanPath, err)
 	}
-	defer file.Close()
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil {
+			logger.Warn("failed to close USB device file", "path", cleanPath, "error", closeErr)
+		}
+	}()
 
 	// Perform the USB reset ioctl
 	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), usbDevfsReset, 0)

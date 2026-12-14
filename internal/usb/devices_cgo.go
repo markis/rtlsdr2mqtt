@@ -12,6 +12,7 @@ import (
 	"github.com/google/gousb"
 )
 
+// Errors returned while enumerating and opening USB devices.
 var (
 	ErrNoRTLSDRDevicesFound = errors.New("no RTL-SDR devices found")
 	ErrDeviceNotFound       = errors.New("device not found")
@@ -63,7 +64,11 @@ func FindRTLSDRDevices(logger *slog.Logger) ([]DeviceInfo, error) {
 	}
 
 	ctx := gousb.NewContext()
-	defer ctx.Close()
+	defer func() {
+		if err := ctx.Close(); err != nil {
+			logger.Warn("failed to close USB context", "error", err)
+		}
+	}()
 
 	devices := make([]DeviceInfo, 0, 8) // Pre-allocate for typical number of devices
 
@@ -96,7 +101,9 @@ func FindRTLSDRDevices(logger *slog.Logger) ([]DeviceInfo, error) {
 		devices = append(devices, deviceInfo)
 		logger.Debug("Found RTL-SDR device", "device", deviceInfo.String())
 
-		dev.Close()
+		if closeErr := dev.Close(); closeErr != nil {
+			logger.Warn("failed to close USB device", "device", deviceInfo.String(), "error", closeErr)
+		}
 	}
 
 	logger.Info("RTL-SDR device scan complete", "found", len(devices))

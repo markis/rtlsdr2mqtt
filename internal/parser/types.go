@@ -9,6 +9,7 @@ import (
 	"strings"
 )
 
+// Errors reported while decoding rtlamr messages.
 var (
 	ErrUnsupportedMessageType = errors.New("unsupported message type")
 	ErrConsumptionValueTooBig = errors.New("consumption value too large")
